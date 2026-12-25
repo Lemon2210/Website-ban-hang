@@ -24,18 +24,38 @@ const storage = new CloudinaryStorage({
   },
 });
 
+const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/avif']);
+const ALLOWED_EXTENSIONS = /\.(jpe?g|png|webp|avif)$/i;
+
 // Khởi tạo multer
 const upload = multer({ 
   storage: storage,
   fileFilter: (req, file, cb) => {
-    // Chỉ chấp nhận các loại file ảnh
-    if (file.mimetype.startsWith('image/')) {
+    // Chặn file không phải ảnh trước khi gửi lên Cloudinary.
+    if (ALLOWED_MIME_TYPES.has(file.mimetype) && ALLOWED_EXTENSIONS.test(file.originalname || '')) {
       cb(null, true);
     } else {
-      cb(new Error('File không hợp lệ! Chỉ chấp nhận file ảnh.'), false);
+      cb(new Error('File không hợp lệ! Chỉ chấp nhận ảnh JPG, PNG, WEBP hoặc AVIF.'), false);
     }
   },
-  limits: { fileSize: 10 * 1024 * 1024 } // Giới hạn 10MB
+  limits: { fileSize: 10 * 1024 * 1024, files: 20 }
 });
+
+// Xóa ảnh đã upload lên Cloudinary khi request bị từ chối ở controller.
+const deleteUploadedFiles = async (files) => {
+  if (!files) return;
+  const list = Array.isArray(files) ? files : Object.values(files).flat();
+  await Promise.all(list.map(async (file) => {
+    const publicId = file?.filename;
+    if (!publicId) return;
+    try {
+      await cloudinary.uploader.destroy(publicId);
+    } catch (error) {
+      console.error('Không thể xóa ảnh đã upload:', error.message);
+    }
+  }));
+};
+
+upload.deleteUploadedFiles = deleteUploadedFiles;
 
 module.exports = upload;

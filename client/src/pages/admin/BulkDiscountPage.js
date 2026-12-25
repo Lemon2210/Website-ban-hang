@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Table, Button, Form, Row, Col, Card, Spinner, InputGroup, Alert, Image, Badge } from 'react-bootstrap';
-import { Search, Save, Funnel, ArrowClockwise, Tools, CheckSquare } from 'react-bootstrap-icons';
+import { Search, Save, Funnel, ArrowClockwise, CheckSquare } from 'react-bootstrap-icons';
 import api from '../../api';
 import { toast } from 'sonner';
 import { useAuth } from '../../context/AuthContext';
@@ -32,11 +32,17 @@ export default function BulkDiscountPage() {
         setLoading(true);
         try {
             const config = { headers: { Authorization: `Bearer ${user.token}` } };
-            const [prodRes, catRes] = await Promise.all([
-                api.get('/admin/products', config), 
-                api.get('/categories')
-            ]);
-            setProducts(prodRes.data);
+            const catRes = await api.get('/categories', { params: { _t: Date.now() } });
+            const allProducts = [];
+            // Lấy đủ các trang (tối đa 20 trang x 100) vì API admin trả về object phân trang.
+            for (let p = 1; p <= 20; p += 1) {
+                const { data } = await api.get('/admin/products', { ...config, params: { page: p, limit: 100 } });
+                const pageItems = Array.isArray(data) ? data : (data.products || []);
+                allProducts.push(...pageItems);
+                const totalPages = Array.isArray(data) ? 1 : (data.totalPages || 1);
+                if (p >= totalPages) break;
+            }
+            setProducts(allProducts);
             setCategories(catRes.data);
             setSelectedIds(new Set()); // Reset selection khi load lại
         } catch (error) {
@@ -172,25 +178,10 @@ export default function BulkDiscountPage() {
         }
     };
 
-    const handleFixData = async () => {
-        if(!window.confirm("Hành động này sẽ quét và sửa các trường dữ liệu bị lỗi. Tiếp tục?")) return;
-        try {
-            const config = { headers: { Authorization: `Bearer ${user.token}` } };
-            const res = await api.get('/admin/fix-data', config);
-            alert(res.data.message);
-            window.location.reload();
-        } catch (e) {
-            alert("Lỗi: " + (e.response?.data?.message || e.message));
-        }
-    }
-
     return (
         <div>
             <div className="d-flex justify-content-between align-items-center mb-4">
                 <h2>Thiết lập Khuyến mãi</h2>
-                <Button variant="outline-danger" size="sm" onClick={handleFixData}>
-                    <Tools className="me-2"/> Quét & Sửa lỗi Data
-                </Button>
             </div>
 
             <Card className="mb-4 shadow-sm border-0">

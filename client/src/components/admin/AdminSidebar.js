@@ -5,7 +5,6 @@ import {
   HouseDoor, 
   BoxSeam, 
   ListCheck, 
-  Gear, 
   People, 
   PersonBadge, 
   Star, 
@@ -13,22 +12,35 @@ import {
   BoxArrowRight, 
   BarChartLine, 
   Grid,
-  Percent
+  Percent,
+  ArrowReturnLeft,
+  CalendarEvent,
+  Truck,
+  JournalText,
+  Shop,
+   Shuffle,
+   CloudDownload
 } from 'react-bootstrap-icons'; 
 import { Button } from 'react-bootstrap';
 import { useAuth } from '../../context/AuthContext';
 
-function AdminSidebar() {
+function AdminSidebar({ open = false, onClose = () => {} }) {
   const { logout } = useAuth();
 
   return (
-    <div 
-      className="bg-dark text-white p-3 position-fixed d-flex flex-column" 
-      style={{ width: '250px', height: '100vh', top: 0, left: 0, zIndex: 1000 }}
-    >
+    <aside className={`admin-sidebar bg-dark text-white p-3 d-flex flex-column${open ? ' show' : ''}`}>
+      <Button
+        variant="outline-light"
+        size="sm"
+        className="d-lg-none align-self-end mb-2"
+        onClick={onClose}
+        aria-label="Đóng menu quản trị"
+      >
+        Đóng
+      </Button>
       <h4 className="text-center mb-4 mt-2">Admin Panel</h4>
       
-      <Nav className="flex-column flex-grow-1 overflow-auto">
+      <Nav className="admin-sidebar-menu flex-column flex-nowrap flex-grow-1" onClick={onClose}>
         
         <LinkContainer to="/admin/dashboard">
           <Nav.Link className="text-white d-flex align-items-center mb-2">
@@ -44,6 +56,19 @@ function AdminSidebar() {
           </Nav.Link>
         </LinkContainer>
 
+        <LinkContainer to="/admin/style-preview">
+          <Nav.Link className="text-white d-flex align-items-center mb-2">
+            <Shuffle size={20} className="me-2" aria-hidden="true" />
+            Phòng thử nghiệm
+          </Nav.Link>
+        </LinkContainer>
+        <LinkContainer to="/admin/product-import-preview">
+          <Nav.Link className="text-white d-flex align-items-center mb-2">
+            <CloudDownload size={20} className="me-2" aria-hidden="true" />
+            Kho sản phẩm chờ duyệt
+          </Nav.Link>
+        </LinkContainer>
+
         {/* --- 2. THÊM MỤC QUẢN LÝ DANH MỤC TẠI ĐÂY --- */}
         <LinkContainer to="/admin/categories">
           <Nav.Link className="text-white d-flex align-items-center mb-2">
@@ -51,12 +76,26 @@ function AdminSidebar() {
             Quản lý Danh mục
           </Nav.Link>
         </LinkContainer>
+        <LinkContainer to="/admin/stores">
+          <Nav.Link className="text-white d-flex align-items-center mb-2">
+            <Shop size={20} className="me-2" />
+            Quản lý Cửa hàng
+          </Nav.Link>
+        </LinkContainer>
+
         {/* ------------------------------------------- */}
 
         <LinkContainer to="/admin/orders">
           <Nav.Link className="text-white d-flex align-items-center mb-2">
             <ListCheck size={20} className="me-2" />
             Quản lý Đơn hàng
+          </Nav.Link>
+        </LinkContainer>
+
+        <LinkContainer to="/admin/returns">
+          <Nav.Link className="text-white d-flex align-items-center mb-2">
+            <ArrowReturnLeft size={20} className="me-2" />
+            Yêu cầu trả hàng
           </Nav.Link>
         </LinkContainer>
 
@@ -95,18 +134,36 @@ function AdminSidebar() {
           </Nav.Link>
         </LinkContainer>
 
-        <div className="mt-4 border-top border-secondary pt-2">
-            <LinkContainer to="/">
-            <Nav.Link className="text-white d-flex align-items-center mb-2">
-                <HouseDoor size={20} className="me-2" />
-                Về Trang chủ
-            </Nav.Link>
-            </LinkContainer>
-        </div>
+        <LinkContainer to="/admin/campaigns">
+          <Nav.Link className="text-white d-flex align-items-center mb-2">
+            <CalendarEvent size={20} className="me-2" />
+            Chiến dịch & Theme
+          </Nav.Link>
+        </LinkContainer>
+
+        <LinkContainer to="/admin/settings">
+          <Nav.Link className="text-white d-flex align-items-center mb-2">
+            <Truck size={20} className="me-2" />
+            Cấu hình vận chuyển
+          </Nav.Link>
+        </LinkContainer>
+
+        <LinkContainer to="/admin/audit-logs">
+          <Nav.Link className="text-white d-flex align-items-center mb-2">
+            <JournalText size={20} className="me-2" />
+            Nhật ký Admin
+          </Nav.Link>
+        </LinkContainer>
 
       </Nav>
 
-      <div className="mt-auto pt-3 border-top border-secondary">
+      <div className="flex-shrink-0 pt-2 border-top border-secondary">
+        <LinkContainer to="/">
+          <Nav.Link className="text-white d-flex align-items-center px-3 py-2 mb-1" onClick={onClose}>
+            <HouseDoor size={20} className="me-2" aria-hidden="true" />
+            Về trang chủ
+          </Nav.Link>
+        </LinkContainer>
         <Button 
           variant="outline-light" 
           className="w-100 d-flex align-items-center justify-content-center border-0"
@@ -116,7 +173,7 @@ function AdminSidebar() {
           Đăng xuất
         </Button>
       </div>
-    </div>
+    </aside>
   );
 }
 

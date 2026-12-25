@@ -29,8 +29,22 @@ const couponSchema = new mongoose.Schema({
     type: Boolean, 
     default: true 
   },
-  // (Mở rộng sau này: áp dụng cho danh mục cụ thể)
-  // applicableCategories: [{ type: String }] 
+  // Giới hạn lượt dùng: null = không giới hạn.
+  usageLimit: { type: Number, default: null, min: 1 },
+  perUserLimit: { type: Number, default: null, min: 1 },
+  usedCount: { type: Number, default: 0, min: 0 },
+  usedBy: [
+    {
+      user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+      count: { type: Number, default: 0, min: 0 },
+    },
+  ],
+  // Áp dụng theo danh mục / sản phẩm (rỗng = áp dụng toàn bộ).
+  applicableCategories: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Category' }],
+  applicableProducts: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Product' }],
 }, { timestamps: true });
+
+couponSchema.index({ isActive: 1, expirationDate: 1 });
+couponSchema.index({ createdAt: -1 });
 
 module.exports = mongoose.model('Coupon', couponSchema);

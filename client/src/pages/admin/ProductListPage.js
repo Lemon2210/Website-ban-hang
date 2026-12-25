@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
-import { Table, Button, Image, Spinner, Alert, Badge, Row, Col, InputGroup, FormControl, Modal, Form } from 'react-bootstrap';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Table, Button, Image, Spinner, Alert, Badge, Row, Col, InputGroup, FormControl, Modal, Form, Pagination } from 'react-bootstrap';
 import { PencilSquare, Trash, PlusLg, Search, Filter } from 'react-bootstrap-icons';
 import { Link } from 'react-router-dom';
+import { toast } from 'sonner';
 import api from '../../api'; 
 import { useAuth } from '../../context/AuthContext';
 
@@ -12,6 +13,10 @@ function ProductListPage() {
   
   // --- STATE TÌM KIẾM ---
   const [searchTerm, setSearchTerm] = useState(''); 
+  const [stores, setStores] = useState([]);
+  const [storeFilter, setStoreFilter] = useState('');
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
 
   // --- STATE CHO MODAL XÓA ---
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -22,42 +27,43 @@ function ProductListPage() {
   const { user } = useAuth();
 
   // --- 1. HÀM TẢI DỮ LIỆU ---
-  const fetchProductsAdmin = async () => {
+  const fetchProductsAdmin = useCallback(async () => {
     if (!user || !user.token) return;
     try {
       setLoading(true);
+      setError(null);
       const config = { headers: { Authorization: `Bearer ${user.token}` } };
-      // API này trả về danh sách Inventory (biến thể) đã populate product
-      const { data } = await api.get('/admin/products', config);
-      setProducts(data);
-      setLoading(false);
+      // API này trả về danh sách Inventory (biến thể) đã populate product, có phân trang
+      const { data } = await api.get('/admin/products', {
+        ...config,
+        params: {
+          page,
+          limit: 20,
+          ...(searchTerm.trim() ? { search: searchTerm.trim() } : {}),
+          ...(storeFilter ? { store: storeFilter } : {}),
+        },
+      });
+      setProducts(Array.isArray(data) ? data : (data.products || []));
+      setTotalPages(data.totalPages || 1);
     } catch (err) {
       setError('Không thể tải danh sách sản phẩm.');
+    } finally {
       setLoading(false);
     }
-  };
+  }, [user, page, searchTerm, storeFilter]);
 
   useEffect(() => {
-    fetchProductsAdmin();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const timer = setTimeout(fetchProductsAdmin, 300);
+    return () => clearTimeout(timer);
+  }, [fetchProductsAdmin]);
+
+  useEffect(() => {
+    if (!user?.token) return;
+    api
+      .get('/admin/stores', { headers: { Authorization: `Bearer ${user.token}` } })
+      .then(({ data }) => setStores(Array.isArray(data) ? data : []))
+      .catch(() => setStores([]));
   }, [user]);
-
-  // --- 2. LOGIC LỌC SẢN PHẨM ---
-  const filteredProducts = products.filter((item) => {
-    const term = searchTerm.toLowerCase();
-    
-    // Lấy thông tin để tìm kiếm
-    const name = item.product?.name?.toLowerCase() || '';
-    const sku = item.sku?.toLowerCase() || '';
-    
-    // Lấy tên danh mục để tìm kiếm (nếu có populate)
-    const catName = item.product?.category?.name?.toLowerCase() || '';
-    const subCatName = item.product?.subCategory?.name?.toLowerCase() || '';
-    const brandName = item.product?.brand?.name?.toLowerCase() || '';
-
-    // Tìm kiếm trong Tên, SKU, hoặc Danh mục/Brand
-    return name.includes(term) || sku.includes(term) || catName.includes(term) || subCatName.includes(term) || brandName.includes(term);
-  });
 
   const getStockInfo = (stockArray) => {
     if (!stockArray) return { totalStock: 0, status: "Hết hàng", variant: "danger" };
@@ -93,7 +99,7 @@ function ProductListPage() {
       const config = { headers: { Authorization: `Bearer ${user.token}` } };
       await api.delete(`/admin/products/${productToDelete._id}`, config);
       setShowDeleteModal(false);
-      alert('Đã xóa sản phẩm thành công!');
+      toast.success('Đã xóa sản phẩm thành công!');
       fetchProductsAdmin(); 
     } catch (err) {
       setDeleteError('Lỗi server: Không thể xóa sản phẩm.');
@@ -105,7 +111,7 @@ function ProductListPage() {
     if (loading) return <div className="text-center my-5"><Spinner animation="border" /></div>;
     if (error) return <Alert variant="danger">{error}</Alert>;
     
-    if (filteredProducts.length === 0) {
+    if (products.length === 0) {
         return <div className="text-center my-5 text-muted">Không tìm thấy sản phẩm nào khớp với "{searchTerm}".</div>;
     }
 
@@ -125,7 +131,7 @@ function ProductListPage() {
           </tr>
         </thead>
         <tbody>
-          {filteredProducts.map((item) => {
+          {products.map((item) => {
             const { totalStock, status, variant, text } = getStockInfo(item.stock);
             
             // Lấy thông tin danh mục từ product đã populate (giả sử backend đã populate)
@@ -226,18 +232,35 @@ function ProductListPage() {
               placeholder="Tìm kiếm sản phẩm, SKU, hoặc danh mục..." 
               className="border-start-0 ps-0"
               value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
+              onChange={(e) => { setSearchTerm(e.target.value); setPage(1); }}
             />
           </InputGroup>
         </Col>
-        <Col md={4} className="text-end">
-          <Button variant="outline-secondary">
-            <Filter className="me-2" /> Bộ lọc
-          </Button>
+        <Col md={4}>
+          <Form.Select
+            aria-label="Lọc theo cửa hàng"
+            value={storeFilter}
+            onChange={(e) => { setStoreFilter(e.target.value); setPage(1); }}
+          >
+            <option value="">Tất cả cửa hàng</option>
+            {stores.map((store) => (
+              <option key={store._id} value={store._id}>{store.name}</option>
+            ))}
+          </Form.Select>
         </Col>
       </Row>
 
       {renderContent()}
+
+      {totalPages > 1 && (
+        <Pagination className="justify-content-center mt-4">
+          {Array.from({ length: totalPages }, (_, index) => index + 1).map((p) => (
+            <Pagination.Item key={p} active={p === page} onClick={() => setPage(p)}>
+              {p}
+            </Pagination.Item>
+          ))}
+        </Pagination>
+      )}
 
       <Modal 
         show={showDeleteModal} 

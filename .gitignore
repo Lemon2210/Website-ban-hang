@@ -15,3 +15,9 @@ node_modules/
 /client/build
 
 server/dialogflow-key.json
+
+# Công cụ AI / cấu hình cục bộ
+.opencode/
+.agents/
+opencode.json
+skills-lock.json

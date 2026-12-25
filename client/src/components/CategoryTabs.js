@@ -1,16 +1,16 @@
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Tabs, Tab, Row, Col, Card } from 'react-bootstrap';
-import { Link } from 'react-router-dom'; // <--- 1. Import Link
+import { Link } from 'react-router-dom';
+import api from '../api';
 
-// nam
 import aokhoacImg from '../assets/images/categories/nam/aokhoac.png';
 import aodaitayImg from '../assets/images/categories/nam/aotaydai.png';
 import poloImg from '../assets/images/categories/nam/polo.png';
 import somiImg from '../assets/images/categories/nam/somi.png';
 import athunImg from '../assets/images/categories/nam/aothun.png';
 import hoodieImg from '../assets/images/categories/nam/hoodie.png';
-
-// nu
+import quanshortImg from '../assets/images/categories/nam/quanshort.jpg';
+import tatvoImg from '../assets/images/categories/phukien/tatvo.jpg';
 import nuthethaoImg from '../assets/images/categories/nu/nuthethao.png';
 import quanthethaoImg from '../assets/images/categories/nu/nuquanthethao.png';
 import hoodienuImg from '../assets/images/categories/nu/hoodienu.png';
@@ -18,78 +18,134 @@ import braleggingsImg from '../assets/images/categories/nu/bra.png';
 import vaythethaoImg from '../assets/images/categories/nu/vaynu.png';
 import vaydamImg from '../assets/images/categories/nu/nudam.png';
 
-// Dữ liệu danh mục
-const categoriesNam = [
-  { name: 'ÁO KHOÁC', img: aokhoacImg },
-  { name: 'HOODIE & SWEATER', img: hoodieImg },
-  { name: 'ÁO DÀI TAY', img: aodaitayImg },
-  { name: 'ÁO POLO', img: poloImg },
-  { name: 'SƠ MI', img: somiImg },
-  { name: 'ÁO THUN', img: athunImg },
-];
+const normalize = (value) =>
+  String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .trim();
 
-const categoriesNu = [
-  { name: 'ÁO THỂ THAO', img: nuthethaoImg },
-  { name: 'QUẦN THỂ THAO', img: quanthethaoImg },
-  { name: 'HOODIE & SWEATER', img: hoodienuImg },
-  { name: 'BRA & LEGGINGS', img: braleggingsImg },
-  { name: 'VÁY THỂ THAO', img: vaythethaoImg },
-  { name: 'VÁY ĐẦM', img: vaydamImg },
-];
+const CATEGORY_IMAGES = {
+  'ao': athunImg,
+  'ao khoac': aokhoacImg,
+  'ao dai tay': aodaitayImg,
+  'ao polo': poloImg,
+  'so mi': somiImg,
+  'ao so mi': somiImg,
+  'ao thun': athunImg,
+  'ao hoodie': hoodieImg,
+  'hoodie': hoodieImg,
+  'hoodie & sweater': hoodieImg,
+  'quan short': quanshortImg,
+  'quan': quanshortImg,
+  'tat/vo': tatvoImg,
+  'tat': tatvoImg,
+  'vo': tatvoImg,
+  'ao the thao': nuthethaoImg,
+  'quan the thao': quanthethaoImg,
+  'hoodie & sweater nu': hoodienuImg,
+  'bra & leggings': braleggingsImg,
+  'vay the thao': vaythethaoImg,
+  'vay dam': vaydamImg,
+};
 
 function CategoryTabs() {
-  return (
-    <Tabs defaultActiveKey="nam" id="category-tabs" className="mb-3 justify-content-center border-0">
-      
-      {/* --- TAB NAM --- */}
-      <Tab eventKey="nam" title="NAM">
-        <Row className="g-3">
-          {categoriesNam.map((cat) => (
-            <Col key={cat.name} xs={6} md={4} lg={2}>
-              {/* 2. SỬA ĐỔI QUAN TRỌNG: 
-                  Thay thẻ <a> bằng <Link> 
-                  Chuyển hướng sang trang search với keyword là tên danh mục
-              */}
-              <Link 
-                to={`/search?keyword=${encodeURIComponent(cat.name)}`} 
-                style={{ textDecoration: 'none' }}
-              >
-                <Card className="border-0 text-center h-100 shadow-sm" style={{transition: '0.3s'}}>
-                  <Card.Img variant="top" src={cat.img} className="rounded-3" />
-                  <Card.Body className="p-2">
-                    <Card.Title as="h6" className="text-dark fw-bold mb-0" style={{fontSize: '0.9rem'}}>
-                        {cat.name}
-                    </Card.Title>
-                  </Card.Body>
-                </Card>
-              </Link>
-            </Col>
-          ))}
-        </Row>
-      </Tab>
+  const [categories, setCategories] = useState([]);
+  const [loading, setLoading] = useState(true);
 
-      {/* --- TAB NỮ --- */}
-      <Tab eventKey="nu" title="NỮ">
-        <Row className="g-3">
-          {categoriesNu.map((cat) => (
-            <Col key={cat.name} xs={6} md={4} lg={2}>
-              <Link 
-                to={`/search?keyword=${encodeURIComponent(cat.name)}`} 
-                style={{ textDecoration: 'none' }}
-              >
-                <Card className="border-0 text-center h-100 shadow-sm" style={{transition: '0.3s'}}>
-                  <Card.Img variant="top" src={cat.img} className="rounded-3" />
-                  <Card.Body className="p-2">
-                    <Card.Title as="h6" className="text-dark fw-bold mb-0" style={{fontSize: '0.9rem'}}>
-                        {cat.name}
-                    </Card.Title>
-                  </Card.Body>
-                </Card>
-              </Link>
-            </Col>
-          ))}
-        </Row>
-      </Tab>
+  useEffect(() => {
+    const fetchCategories = async () => {
+      try {
+        const { data } = await api.get('/categories');
+        setCategories(Array.isArray(data) ? data : []);
+      } catch (err) {
+        console.error('Lỗi tải danh mục:', err);
+      } finally {
+        setLoading(false);
+      }
+    };
+    fetchCategories();
+  }, []);
+
+  const roots = useMemo(() => {
+    const rootList = categories.filter((item) => !item.parent);
+    return rootList.map((root) => ({
+      ...root,
+      children: categories.filter((item) => {
+        const parentId = item.parent?._id || item.parent;
+        return parentId && String(parentId) === String(root._id);
+      }),
+    }));
+  }, [categories]);
+
+  if (loading) {
+    return (
+      <Row className="g-3 justify-content-center" aria-hidden="true">
+        {[0, 1, 2, 3, 4, 5].map((i) => (
+          <Col key={i} xs={6} md={4} lg={2}>
+            <div className="category-tile-skeleton skeleton-shimmer" />
+          </Col>
+        ))}
+      </Row>
+    );
+  }
+
+  if (roots.length === 0) {
+    return null;
+  }
+
+  return (
+    <Tabs
+      defaultActiveKey={roots[0]._id}
+      id="category-tabs"
+      className="category-underline-tabs mb-4 justify-content-center"
+    >
+      {roots.map((root) => {
+        const items = root.children.length > 0 ? root.children : [root];
+        return (
+          <Tab key={root._id} eventKey={root._id} title={root.name}>
+            <Row className="g-3 justify-content-center">
+              {items.map((item) => {
+                const isChild = item._id !== root._id;
+                const image = CATEGORY_IMAGES[normalize(item.name)];
+                const to = isChild
+                  ? `/search?category=${root._id}&subCategory=${item._id}`
+                  : `/search?category=${root._id}`;
+                return (
+                  <Col key={item._id} xs={6} sm={4} md={3} lg={2}>
+                    <Link to={to} className="text-decoration-none d-block h-100">
+                      <Card className="category-tile border-0 text-center h-100 overflow-hidden">
+                        <div className="category-tile-img-wrap">
+                          {image ? (
+                            <Card.Img
+                              variant="top"
+                              src={image}
+                              alt={item.name}
+                              loading="lazy"
+                              className="category-tile-img"
+                            />
+                          ) : (
+                            <div className="category-tile-placeholder" aria-hidden="true">
+                              {item.name.charAt(0).toUpperCase()}
+                            </div>
+                          )}
+                        </div>
+                        <Card.Body className="py-2 px-2">
+                          <Card.Title as="h6" className="category-tile-title fw-bold mb-0">
+                            {item.name}
+                          </Card.Title>
+                        </Card.Body>
+                      </Card>
+                    </Link>
+                  </Col>
+                );
+              })}
+            </Row>
+          </Tab>
+        );
+      })}
     </Tabs>
   );
 }

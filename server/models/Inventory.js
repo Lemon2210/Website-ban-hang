@@ -47,5 +47,9 @@ const inventorySchema = new mongoose.Schema({
   timestamps: true,
 });
 
+inventorySchema.index({ product: 1 });
+inventorySchema.index({ 'stock.store': 1 });
+inventorySchema.index({ createdAt: -1 });
+
 const Inventory = mongoose.model('Inventory', inventorySchema);
 module.exports = Inventory;

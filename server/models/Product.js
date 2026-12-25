@@ -56,6 +56,11 @@ const productSchema = new mongoose.Schema({
       ref: 'Category',
       required: false,
   },
+  importSource: {
+    name: String,
+    url: String,
+    skuYear: String,
+  },
   // ------------------------------
 
   // --- HỆ THỐNG BIẾN THỂ (VARIANTS) ---
@@ -87,5 +92,14 @@ const productSchema = new mongoose.Schema({
 }, {
   timestamps: true,
 });
+
+productSchema.index({ category: 1 });
+productSchema.index({ subCategory: 1 });
+productSchema.index({ brand: 1 });
+productSchema.index({ gender: 1, createdAt: -1 });
+productSchema.index({ discount: 1, createdAt: -1 });
+productSchema.index({ rating: -1, numReviews: -1, createdAt: -1 });
+productSchema.index({ createdAt: -1 });
+productSchema.index({ updatedAt: -1 });
 
 module.exports = mongoose.model('Product', productSchema);

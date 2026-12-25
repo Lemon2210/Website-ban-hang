@@ -3,6 +3,7 @@ import { Form, Button, Card, Alert, Row, Col, Image, Spinner, Table, Modal } fro
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useDropzone } from 'react-dropzone';
 import { CloudUpload } from 'react-bootstrap-icons';
+import { toast } from 'sonner';
 import api from '../../api';
 import { useAuth } from '../../context/AuthContext';
 
@@ -60,6 +61,7 @@ function ProductEditPage() {
 
   // --- STATE DANH MỤC 3 CẤP ---
   const [categories, setCategories] = useState([]); 
+  const [stores, setStores] = useState([]);
   const [mainCategory, setMainCategory] = useState(''); 
   const [subCategory, setSubCategory] = useState(''); 
   const [brandCategory, setBrandCategory] = useState(''); 
@@ -82,7 +84,7 @@ function ProductEditPage() {
   useEffect(() => {
     const fetchCategories = async () => {
         try {
-            const { data } = await api.get('/categories');
+            const { data } = await api.get('/categories', { params: { _t: Date.now() } });
             setCategories(data);
         } catch (err) {
             console.error("Lỗi tải danh mục", err);
@@ -90,6 +92,14 @@ function ProductEditPage() {
     };
     fetchCategories();
   }, []);
+
+  useEffect(() => {
+    if (!user?.token) return;
+    api
+      .get('/admin/stores', { headers: { Authorization: `Bearer ${user.token}` } })
+      .then(({ data }) => setStores(Array.isArray(data) ? data : []))
+      .catch(() => setStores([]));
+  }, [user?.token]);
 
   // --- 2. LỌC DANH MỤC ---
   const parentCategories = categories.filter(c => !c.parent);
@@ -129,11 +139,14 @@ function ProductEditPage() {
 
         variants.forEach(v => {
           loadedVariants.push({
+            _id: v._id,
             color: v.attributes.color,
             size: v.attributes.size,
             price: v.price,
             sku: v.sku,
-            quantity: v.stock[0]?.quantity || 0,
+            stock: Object.fromEntries(
+              (v.stock || []).map((entry) => [String(entry.store?._id || entry.store), entry.quantity])
+            ),
             imageUrl: v.imageUrl 
           });
 
@@ -197,7 +210,7 @@ function ProductEditPage() {
             color, size,
             price: basePrice || 0,
             sku: autoSku,
-            quantity: 0,
+            stock: {},
             imageUrl: colorPreviews[color] || ''
           });
         }
@@ -209,6 +222,12 @@ function ProductEditPage() {
   const handleVariantChange = (index, field, value) => {
     const updated = [...generatedVariants];
     updated[index][field] = value;
+    setGeneratedVariants(updated);
+  };
+
+  const handleVariantStockChange = (index, storeId, value) => {
+    const updated = [...generatedVariants];
+    updated[index].stock = { ...(updated[index].stock || {}), [storeId]: value };
     setGeneratedVariants(updated);
   };
 
@@ -232,6 +251,11 @@ function ProductEditPage() {
   };
 
   const confirmUpdate = async () => {
+    if (stores.length === 0) {
+      setShowConfirmModal(false);
+      setError('Chưa có cửa hàng nào. Vui lòng tạo cửa hàng trước khi lưu sản phẩm.');
+      return;
+    }
     setLoading(true);
     const formData = new FormData();
     
@@ -247,10 +271,24 @@ function ProductEditPage() {
     if(subCategory) formData.append('subCategory', subCategory);
     if(brandCategory) formData.append('brand', brandCategory);
 
-    formData.append('variants', JSON.stringify(generatedVariants));
+    const variantsPayload = generatedVariants.map((variant) => ({
+      _id: variant._id,
+      sku: variant.sku,
+      price: variant.price,
+      color: variant.color,
+      size: variant.size,
+      imageUrl: variant.imageUrl,
+      stock: stores.map((store) => ({
+        store: store._id,
+        quantity: Number(variant.stock?.[store._id]) || 0,
+      })),
+    }));
+    formData.append('variants', JSON.stringify(variantsPayload));
 
-    Object.keys(colorImages).forEach(color => {
-      formData.append(`image_${color}`, colorImages[color]);
+    const colorNames = Object.keys(colorImages).filter((color) => colorImages[color]);
+    formData.append('imageColors', JSON.stringify(colorNames));
+    colorNames.forEach((color) => {
+      formData.append('images', colorImages[color]);
     });
 
     try {
@@ -264,7 +302,7 @@ function ProductEditPage() {
       
       setShowConfirmModal(false);
       setLoading(false);
-      alert('Cập nhật sản phẩm thành công!');
+      toast.success('Cập nhật sản phẩm thành công!');
       navigate('/admin/products');
     } catch (err) {
       setLoading(false);
@@ -420,14 +458,37 @@ function ProductEditPage() {
                 <Card.Header as="h5" className="bg-primary text-white py-3">3. Chi tiết Tồn kho & Giá</Card.Header>
                 <Card.Body className="p-0">
                     <Table responsive hover className="mb-0 text-center align-middle">
-                        <thead className="bg-light"><tr><th>Biến thể</th><th>SKU</th><th>Giá</th><th>Số lượng</th></tr></thead>
+                        <thead className="bg-light">
+                            <tr>
+                                <th>Biến thể</th>
+                                <th>SKU</th>
+                                <th>Giá</th>
+                                {stores.map((store) => (
+                                    <th key={store._id}>{store.name}</th>
+                                ))}
+                            </tr>
+                        </thead>
                         <tbody>
                             {generatedVariants.map((v, index) => (
                                 <tr key={index}>
                                     <td className="fw-bold">{v.color} / {v.size}</td>
                                     <td><Form.Control size="sm" value={v.sku} onChange={(e) => handleVariantChange(index, 'sku', e.target.value)} /></td>
                                     <td><Form.Control size="sm" type="number" value={v.price} onChange={(e) => handleVariantChange(index, 'price', e.target.value)} /></td>
-                                    <td><Form.Control size="sm" type="number" value={v.quantity} onChange={(e) => handleVariantChange(index, 'quantity', e.target.value)} /></td>
+                                    {stores.map((store) => {
+                                        const stockValue = v.stock?.[store._id] ?? 0;
+                                        return (
+                                            <td key={store._id}>
+                                                <Form.Control
+                                                    size="sm"
+                                                    type="number"
+                                                    min="0"
+                                                    value={stockValue}
+                                                    onChange={(e) => handleVariantStockChange(index, store._id, e.target.value)}
+                                                    className={Number(stockValue) > 0 ? '' : 'border-danger'}
+                                                />
+                                            </td>
+                                        );
+                                    })}
                                 </tr>
                             ))}
                         </tbody>

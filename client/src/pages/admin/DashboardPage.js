@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { Row, Col, Card, Spinner, Alert, Button, Table, Form } from 'react-bootstrap';
+import { Row, Col, Card, Spinner, Alert, Button, Table, Form, Badge } from 'react-bootstrap';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
 import { Download, BarChartLine } from 'react-bootstrap-icons';
-import * as XLSX from 'xlsx';
-import { saveAs } from 'file-saver';
+import { Link } from 'react-router-dom';
+import { toast } from 'sonner';
 import api from '../../api';
 import { useAuth } from '../../context/AuthContext';
 
@@ -28,6 +28,7 @@ function DashboardPage() {
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [lowStock, setLowStock] = useState([]);
 
   const [reportType, setReportType] = useState('month'); 
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().slice(0, 7)); 
@@ -62,29 +63,56 @@ function DashboardPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reportType, selectedDate, selectedYear, user]);
 
+  useEffect(() => {
+    if (!user?.token) return undefined;
+    let cancelled = false;
+    api
+      .get('/admin/inventory/low-stock', {
+        headers: { Authorization: `Bearer ${user.token}` },
+        params: { threshold: 5 },
+      })
+      .then(({ data }) => {
+        if (!cancelled) setLowStock(Array.isArray(data) ? data : []);
+      })
+      .catch(() => {
+        if (!cancelled) setLowStock([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
+  const downloadCsv = async (url, params, fallbackName) => {
+    try {
+      const { data, headers } = await api.get(url, {
+        headers: { Authorization: `Bearer ${user.token}` },
+        params,
+        responseType: 'blob',
+      });
+      const disposition = headers?.['content-disposition'] || '';
+      const match = disposition.match(/filename="?([^";]+)"?/i);
+      const filename = match?.[1] || fallbackName;
+      const blobUrl = window.URL.createObjectURL(new Blob([data], { type: 'text/csv;charset=utf-8' }));
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(blobUrl);
+    } catch (err) {
+      console.error(err);
+      toast.error('Không thể tải báo cáo CSV.');
+    }
+  };
+
   const exportToExcel = () => {
-    if (!stats || !stats.exportData) return;
-    const wb = XLSX.utils.book_new();
-    
-    const title = [["BÁO CÁO DOANH THU LEMON FASHION"]];
-    const headers = [["TT", "Ngày bán", "Mã sản phẩm", "Tên sản phẩm", "Số lượng bán", "Đơn giá (VND)", "Thành tiền (VND)"]];
-    
-    const dataRows = stats.exportData.map(item => [
-        item.tt, item.date, item.sku, item.name, item.quantity, item.price, item.total
-    ]);
-
-    const totalQuantity = stats.exportData.reduce((sum, item) => sum + item.quantity, 0);
-    const totalAmount = stats.exportData.reduce((sum, item) => sum + item.total, 0);
-    const footerRow = [["TỔNG", "", "", "", totalQuantity, "", totalAmount]];
-
-    const finalData = [...title, [], ...headers, ...dataRows, ...footerRow];
-    const ws = XLSX.utils.aoa_to_sheet(finalData);
-    ws['!cols'] = [{ wch: 5 }, { wch: 12 }, { wch: 15 }, { wch: 40 }, { wch: 12 }, { wch: 15 }, { wch: 18 }];
-
-    XLSX.utils.book_append_sheet(wb, ws, "Báo Cáo Chi Tiết");
-    const excelBuffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
-    const data = new Blob([excelBuffer], {type: 'application/octet-stream'});
-    saveAs(data, `BaoCao_LemonFashion_${(stats.period || 'report').replace(/\//g, '-')}.xlsx`);
+    const date = reportType === 'month' ? `${selectedDate}-01` : `${selectedYear}-01-01`;
+    downloadCsv(
+      '/admin/export/revenue',
+      { type: reportType, date },
+      `doanh-thu-${reportType === 'month' ? selectedDate : selectedYear}.csv`
+    );
   };
 
   if (loading) return <div className="text-center my-5"><Spinner animation="border" /></div>;
@@ -133,13 +161,72 @@ function DashboardPage() {
                  )}
 
                  <Button variant="success" onClick={exportToExcel}>
-                    <Download className="me-2"/> Xuất Excel
+                    <Download className="me-2"/> Xuất doanh thu (CSV)
+                 </Button>
+                 <Button
+                   variant="outline-dark"
+                   onClick={() => downloadCsv('/admin/export/inventory', {}, 'ton-kho.csv')}
+                 >
+                    Xuất tồn kho
+                 </Button>
+                 <Button
+                   variant="outline-danger"
+                   onClick={() => downloadCsv('/admin/export/low-stock', { threshold: 5 }, 'ton-kho-thap.csv')}
+                 >
+                    Xuất tồn thấp
                  </Button>
               </div>
             </Col>
           </Row>
         </Card.Body>
       </Card>
+
+      {/* Cảnh báo tồn kho thấp */}
+      {lowStock.length > 0 && (
+        <Card className="mb-4 shadow-sm border-warning">
+          <Card.Header className="bg-white fw-bold text-danger d-flex justify-content-between align-items-center gap-2">
+            <span>Cảnh báo tồn kho thấp: {lowStock.length} biến thể còn ≤ 5 sản phẩm</span>
+            <Button as={Link} to="/admin/products" size="sm" variant="outline-dark">
+              Quản lý kho
+            </Button>
+          </Card.Header>
+          <Card.Body className="p-0">
+            <Table striped hover responsive className="mb-0 align-middle">
+              <thead className="bg-light">
+                <tr>
+                  <th className="ps-4">Sản phẩm</th>
+                  <th>SKU</th>
+                  <th>Màu / Size</th>
+                  <th className="text-center">Tồn kho</th>
+                  <th>Trạng thái</th>
+                </tr>
+              </thead>
+              <tbody>
+                {lowStock.slice(0, 10).map((item) => (
+                  <tr key={item._id}>
+                    <td className="ps-4">{item.product?.name || 'N/A'}</td>
+                    <td className="font-monospace">{item.sku}</td>
+                    <td>
+                      {item.attributes?.color} / {item.attributes?.size}
+                    </td>
+                    <td className="text-center fw-bold">{item.totalStock}</td>
+                    <td>
+                      <Badge bg={item.isOut ? 'danger' : 'warning'} text={item.isOut ? undefined : 'dark'}>
+                        {item.isOut ? 'Hết hàng' : 'Sắp hết hàng'}
+                      </Badge>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+            {lowStock.length > 10 && (
+              <div className="p-2 small text-muted text-center">
+                ... và {lowStock.length - 10} biến thể khác. Xem đầy đủ tại Quản lý Sản phẩm.
+              </div>
+            )}
+          </Card.Body>
+        </Card>
+      )}
 
       {/* Thẻ Tổng quan */}
       <Row className="mb-4 g-3">
@@ -175,6 +262,43 @@ function DashboardPage() {
                     <h3 className="mb-0 fw-bold">{topRated.length > 0 ? topRated[0].rating : 0} ⭐</h3>
                 </Card.Body>
             </Card>
+        </Col>
+      </Row>
+
+      {/* Thẻ vận hành: hủy đơn & trả hàng */}
+      <Row className="mb-4 g-3">
+        <Col xs={6} lg={3}>
+          <Card className="shadow-sm border-0 h-100">
+            <Card.Body>
+              <div className="text-muted text-uppercase small fw-bold mb-1">Đơn bị hủy</div>
+              <h4 className="mb-0 fw-bold">{stats.cancelledOrders ?? 0}</h4>
+              <div className="small text-muted">Tỷ lệ hủy: {stats.cancellationRate ?? 0}%</div>
+            </Card.Body>
+          </Card>
+        </Col>
+        <Col xs={6} lg={3}>
+          <Card className="shadow-sm border-0 h-100">
+            <Card.Body>
+              <div className="text-muted text-uppercase small fw-bold mb-1">Yêu cầu trả hàng</div>
+              <h4 className="mb-0 fw-bold">{stats.returnRequestsCount ?? 0}</h4>
+              <div className="small text-muted">Tỷ lệ trả hàng: {stats.returnRate ?? 0}%</div>
+            </Card.Body>
+          </Card>
+        </Col>
+        <Col xs={12} lg={6}>
+          <Card className="shadow-sm border-0 h-100">
+            <Card.Body className="d-flex flex-wrap align-items-center justify-content-between gap-2">
+              <div>
+                <div className="fw-bold">Quản trị nội dung & chiến dịch</div>
+                <div className="small text-muted">Cấu hình theme Noel/Tết, phí vận chuyển và xem nhật ký thao tác admin.</div>
+              </div>
+              <div className="d-flex flex-wrap gap-2">
+                <Button as={Link} to="/admin/campaigns" size="sm" variant="outline-dark">Chiến dịch</Button>
+                <Button as={Link} to="/admin/settings" size="sm" variant="outline-dark">Vận chuyển</Button>
+                <Button as={Link} to="/admin/audit-logs" size="sm" variant="outline-dark">Nhật ký</Button>
+              </div>
+            </Card.Body>
+          </Card>
         </Col>
       </Row>
 

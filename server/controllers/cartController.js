@@ -1,5 +1,13 @@
 const User = require('../models/User');
 const Inventory = require('../models/Inventory');
+const { getTotalStock } = require('../utils/pricing');
+
+const OBJECT_ID = /^[0-9a-fA-F]{24}$/;
+
+const populateCart = (userId) => User.findById(userId).populate({
+  path: 'cart.inventory',
+  populate: { path: 'product' },
+});
 
 /*
  * @route   POST /api/cart/add
@@ -9,8 +17,15 @@ const Inventory = require('../models/Inventory');
 const addOrUpdateToCart = async (req, res) => {
   try {
     const { inventoryId, quantity } = req.body;
-    // req.user._id được "gắn" vào bởi middleware "protect"
     const userId = req.user._id;
+    const parsedQuantity = Number.parseInt(quantity, 10);
+
+    if (!OBJECT_ID.test(String(inventoryId || ''))) {
+      return res.status(404).json({ message: 'Sản phẩm không tồn tại' });
+    }
+    if (!Number.isInteger(parsedQuantity) || parsedQuantity < 1) {
+      return res.status(400).json({ message: 'Số lượng phải là số nguyên lớn hơn 0.' });
+    }
 
     // 1. Kiểm tra xem biến thể (inventory) có tồn tại không
     const itemExists = await Inventory.findById(inventoryId);
@@ -18,32 +33,32 @@ const addOrUpdateToCart = async (req, res) => {
       return res.status(404).json({ message: 'Sản phẩm không tồn tại' });
     }
 
-    // 2. Lấy thông tin user (bao gồm giỏ hàng)
-    const user = await User.findById(userId);
-
-    // 3. Kiểm tra xem sản phẩm đã có trong giỏ hàng chưa
-    const existingCartItemIndex = user.cart.findIndex(
-      (item) => item.inventory.toString() === inventoryId
-    );
-
-    if (existingCartItemIndex > -1) {
-      // 3a. Nếu có rồi -> cập nhật số lượng
-      user.cart[existingCartItemIndex].quantity = quantity;
-    } else {
-      // 3b. Nếu chưa có -> thêm mới vào mảng
-      user.cart.push({ inventory: inventoryId, quantity: quantity });
+    if (parsedQuantity > getTotalStock(itemExists)) {
+      return res.status(400).json({ message: 'Sản phẩm không đủ hàng.' });
     }
 
-    // 4. Lưu lại user (và giỏ hàng đã cập nhật)
-    await user.save();
+    // 2. Cập nhật giỏ bằng toán tử nguyên tử, không đọc-sửa-save cả document user
+    const updateExisting = () => User.findOneAndUpdate(
+      { _id: userId, 'cart.inventory': itemExists._id },
+      { $set: { 'cart.$.quantity': parsedQuantity } },
+      { new: true }
+    );
+    let updatedUser = await updateExisting();
+    if (!updatedUser) {
+      updatedUser = await User.findOneAndUpdate(
+        { _id: userId, 'cart.inventory': { $ne: itemExists._id } },
+        { $push: { cart: { inventory: itemExists._id, quantity: parsedQuantity } } },
+        { new: true }
+      );
+    }
+    // Hai request thêm cùng lúc: request sau có thể bị filter $ne chặn, cập nhật lại theo item đã có.
+    if (!updatedUser) updatedUser = await updateExisting();
+    if (!updatedUser) {
+      return res.status(404).json({ message: 'Không tìm thấy người dùng' });
+    }
 
-    // 5. Trả về giỏ hàng mới nhất (với đầy đủ thông tin chi tiết)
-    const updatedUser = await User.findById(userId).populate({
-      path: 'cart.inventory',
-      populate: { path: 'product' }, // Lồng populate để lấy cả thông tin Product
-    });
-
-    res.status(200).json(updatedUser.cart);
+    const populatedUser = await populateCart(userId);
+    res.status(200).json(populatedUser?.cart || []);
   } catch (error) {
     console.error('Lỗi khi thêm vào giỏ hàng:', error.message);
     res.status(500).json({ message: 'Lỗi máy chủ' });
@@ -57,16 +72,10 @@ const addOrUpdateToCart = async (req, res) => {
  */
 const getCart = async (req, res) => {
   try {
-    const userId = req.user._id;
-    const user = await User.findById(userId).populate({
-      path: 'cart.inventory',
-      populate: { path: 'product' }, // Lấy cả thông tin sản phẩm gốc
-    });
-
+    const user = await populateCart(req.user._id);
     if (!user) {
       return res.status(404).json({ message: 'Không tìm thấy người dùng' });
     }
-
     res.status(200).json(user.cart);
   } catch (error) {
     console.error('Lỗi khi lấy giỏ hàng:', error.message);
@@ -82,34 +91,25 @@ const getCart = async (req, res) => {
 const removeFromCart = async (req, res) => {
   try {
     const userId = req.user._id;
-    // Lấy ID từ URL (ví dụ: /api/cart/ABCXYZ)
-    const inventoryIdToRemove = req.params.id; 
+    const inventoryIdToRemove = String(req.params.id || '');
+    if (!OBJECT_ID.test(inventoryIdToRemove)) {
+      return res.status(400).json({ message: 'Mã sản phẩm không hợp lệ.' });
+    }
 
-    // 1. Lấy user và giỏ hàng
-    const user = await User.findById(userId);
-
-    // 2. Lọc ra giỏ hàng mới (loại bỏ sản phẩm cần xóa)
-    // Giữ lại tất cả item KHÔNG CÓ inventoryId bằng với cái cần xóa
-    user.cart = user.cart.filter(
-      (item) => item.inventory.toString() !== inventoryIdToRemove
+    const updatedUser = await User.findByIdAndUpdate(
+      userId,
+      { $pull: { cart: { inventory: inventoryIdToRemove } } },
+      { new: true }
     );
-
-    // 3. Lưu lại giỏ hàng mới
-    await user.save();
-
-    // 4. Trả về giỏ hàng mới nhất (đã populate)
-    const updatedUser = await User.findById(userId).populate({
-      path: 'cart.inventory',
-      populate: { path: 'product' },
-    });
-
-    res.status(200).json(updatedUser.cart);
+    if (!updatedUser) {
+      return res.status(404).json({ message: 'Không tìm thấy người dùng' });
+    }
+    const populatedUser = await populateCart(userId);
+    res.status(200).json(populatedUser?.cart || []);
   } catch (error) {
     console.error('Lỗi khi xóa khỏi giỏ hàng:', error.message);
     res.status(500).json({ message: 'Lỗi máy chủ' });
   }
 };
 
-
-// Đảm bảo export đầy đủ cả 3 hàm
 module.exports = { addOrUpdateToCart, getCart, removeFromCart };

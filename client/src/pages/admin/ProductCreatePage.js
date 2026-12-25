@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useEffect } from 'react';
-import { Form, Button, Card, Alert, Row, Col, Image, Spinner, Table } from 'react-bootstrap';
+import { Form, Button, Card, Alert, Row, Col, Image, Spinner, Table, Modal } from 'react-bootstrap';
 import { Link, useNavigate } from 'react-router-dom';
 import { useDropzone } from 'react-dropzone';
 import { CloudUpload } from 'react-bootstrap-icons';
@@ -78,10 +78,15 @@ function ProductCreatePage() {
   // ---------------------------
 
   // --- STATE DANH MỤC 3 CẤP ---
-  const [categories, setCategories] = useState([]); 
+  const [categories, setCategories] = useState([]);
+  const [stores, setStores] = useState([]);
   const [mainCategory, setMainCategory] = useState(''); 
   const [subCategory, setSubCategory] = useState(''); 
   const [brandCategory, setBrandCategory] = useState(''); 
+  const [quickCategoryOpen, setQuickCategoryOpen] = useState(false);
+  const [quickCategoryName, setQuickCategoryName] = useState('');
+  const [quickSaving, setQuickSaving] = useState(false);
+  const [quickError, setQuickError] = useState('');
 
   const [skuError, setSkuError] = useState(null); 
 
@@ -99,8 +104,8 @@ function ProductCreatePage() {
   useEffect(() => {
     const fetchCategories = async () => {
         try {
-            const { data } = await api.get('/categories'); 
-            setCategories(data);
+            const { data } = await api.get('/categories', { params: { _t: Date.now() } });
+            setCategories(Array.isArray(data) ? data : []);
         } catch (err) {
             console.error("Lỗi tải danh mục:", err);
         }
@@ -108,10 +113,63 @@ function ProductCreatePage() {
     fetchCategories();
   }, []);
 
+  useEffect(() => {
+    if (!user?.token) return;
+    api
+      .get('/admin/stores', { headers: { Authorization: `Bearer ${user.token}` } })
+      .then(({ data }) => setStores(Array.isArray(data) ? data : []))
+      .catch(() => setStores([]));
+  }, [user?.token]);
+
   // --- LỌC DANH MỤC ---
-  const parentCategories = categories.filter(c => !c.parent);
-  const childCategories = categories.filter(c => c.parent && c.parent._id === mainCategory);
-  const brandCategories = categories.filter(c => c.parent && c.parent._id === subCategory);
+  const parentIdOf = (category) => category.parent?._id || category.parent || null;
+  const parentCategories = categories.filter(c => !parentIdOf(c));
+  const childCategories = categories.filter(c => parentIdOf(c) === mainCategory);
+  const brandCategories = categories.filter(c => parentIdOf(c) === subCategory);
+  const quickParent = subCategory || mainCategory || null;
+  const quickLevel = subCategory ? 'thương hiệu' : mainCategory ? 'danh mục phụ' : 'danh mục chính';
+
+  const openQuickCategory = () => {
+    setQuickError('');
+    setQuickCategoryOpen(true);
+  };
+  const closeQuickCategory = () => {
+    if (quickSaving) return;
+    setQuickError('');
+    setQuickCategoryOpen(false);
+  };
+
+  const addQuickCategory = async (event) => {
+    event.preventDefault();
+    const trimmed = quickCategoryName.trim();
+    if (!trimmed) {
+      setQuickError('Vui lòng nhập tên danh mục.');
+      return;
+    }
+    setQuickSaving(true);
+    setQuickError('');
+    try {
+      const config = { headers: { Authorization: `Bearer ${user.token}` } };
+      const { data } = await api.post('/categories', { name: trimmed, parent: quickParent }, config);
+      const parent = categories.find((item) => item._id === quickParent);
+      const created = {
+        ...data,
+        name: data.name || trimmed,
+        parent: parent ? { _id: parent._id, name: parent.name } : null,
+      };
+      setCategories((current) => [...current, created]);
+      if (!quickParent) setMainCategory(created._id);
+      else if (quickParent === mainCategory) setSubCategory(created._id);
+      else setBrandCategory(created._id);
+      setQuickCategoryName('');
+      setQuickCategoryOpen(false);
+      toast.success(`Đã thêm ${quickLevel} “${created.name}”.`);
+    } catch (err) {
+      setQuickError(err.response?.data?.message || 'Không thể tạo danh mục.');
+    } finally {
+      setQuickSaving(false);
+    }
+  };
 
   // --- LOGIC CHECK SKU ---
   useEffect(() => {
@@ -149,7 +207,7 @@ function ProductCreatePage() {
             size: size,
             price: existing ? existing.price : basePrice, 
             sku: existing ? existing.sku : autoSku,       
-            quantity: existing ? existing.quantity : 0 
+            stock: existing ? (existing.stock || {}) : {}
           });
         });
       });
@@ -188,6 +246,12 @@ function ProductCreatePage() {
     setGeneratedVariants(updatedVariants);
   };
 
+  const handleVariantStockChange = (index, storeId, value) => {
+    const updatedVariants = [...generatedVariants];
+    updatedVariants[index].stock = { ...(updatedVariants[index].stock || {}), [storeId]: value };
+    setGeneratedVariants(updatedVariants);
+  };
+
   const handleImageSelect = (color, file) => {
     setColorImages(prev => ({ ...prev, [color]: file }));
     setColorPreviews(prev => ({ ...prev, [color]: URL.createObjectURL(file) }));
@@ -222,6 +286,22 @@ function ProductCreatePage() {
       return;
     }
 
+    if (stores.length === 0) {
+      setError('Chưa có cửa hàng nào. Vui lòng tạo cửa hàng trước khi thêm sản phẩm.');
+      setLoading(false);
+      return;
+    }
+    const variantsPayload = generatedVariants.map((variant) => ({
+      sku: variant.sku,
+      price: variant.price,
+      color: variant.color,
+      size: variant.size,
+      stock: stores.map((store) => ({
+        store: store._id,
+        quantity: Number(variant.stock?.[store._id]) || 0,
+      })),
+    }));
+
     const formData = new FormData();
     formData.append('name', name);
     formData.append('description', description);
@@ -235,10 +315,12 @@ function ProductCreatePage() {
     if (subCategory) formData.append('subCategory', subCategory); 
     if (brandCategory) formData.append('brand', brandCategory); 
 
-    formData.append('variants', JSON.stringify(generatedVariants));
+    formData.append('variants', JSON.stringify(variantsPayload));
 
-    Object.keys(colorImages).forEach(color => {
-      formData.append(`image_${color}`, colorImages[color]);
+    const colorNames = Object.keys(colorImages).filter((color) => colorImages[color]);
+    formData.append('imageColors', JSON.stringify(colorNames));
+    colorNames.forEach((color) => {
+      formData.append('images', colorImages[color]);
     });
 
     try {
@@ -250,7 +332,7 @@ function ProductCreatePage() {
       };
       await api.post('/admin/products', formData, config);
       setLoading(false);
-      alert('Tạo sản phẩm thành công!');
+      toast.success('Tạo sản phẩm thành công!');
       navigate('/admin/products');
     } catch (err) {
       setLoading(false);
@@ -290,7 +372,7 @@ function ProductCreatePage() {
                   {/* CẤP 1 */}
                   <Col md={4}>
                     <Form.Group className="mb-3">
-                        <Form.Label>Danh mục chính (*)</Form.Label>
+                    <Form.Label>Bước 1 · Danh mục chính (*)</Form.Label>
                         <Form.Select 
                             value={mainCategory} 
                             onChange={e => {
@@ -300,7 +382,7 @@ function ProductCreatePage() {
                             }}
                             required
                         >
-                            <option value="">-- Chọn loại --</option>
+                            <option value="">-- Chọn danh mục chính --</option>
                             {parentCategories.map(c => (
                                 <option key={c._id} value={c._id}>{c.name}</option>
                             ))}
@@ -311,7 +393,7 @@ function ProductCreatePage() {
                   {/* CẤP 2 */}
                   <Col md={4}>
                     <Form.Group className="mb-3">
-                        <Form.Label>Danh mục phụ</Form.Label>
+                        <Form.Label>Bước 2 · Danh mục phụ</Form.Label>
                         <Form.Select 
                             value={subCategory} 
                             onChange={e => {
@@ -320,7 +402,7 @@ function ProductCreatePage() {
                             }}
                             disabled={!mainCategory}
                         >
-                            <option value="">-- Chọn chi tiết --</option>
+                            <option value="">-- Chọn danh mục phụ --</option>
                             {childCategories.length > 0 ? (
                                 childCategories.map(c => (
                                     <option key={c._id} value={c._id}>{c.name}</option>
@@ -330,18 +412,18 @@ function ProductCreatePage() {
                             )}
                         </Form.Select>
                     </Form.Group>
-                  </Col>
+                   </Col>
 
                   {/* CẤP 3 */}
-                  {subCategory && brandCategories.length > 0 && (
+                  {subCategory && (
                       <Col md={4}>
                         <Form.Group className="mb-3">
-                            <Form.Label className="text-primary fw-bold">Thương hiệu / Brand</Form.Label>
+                            <Form.Label className="text-primary fw-bold">Bước 3 · Thương hiệu (tùy chọn)</Form.Label>
                             <Form.Select 
                                 value={brandCategory} 
                                 onChange={e => setBrandCategory(e.target.value)}
                             >
-                                <option value="">-- Chọn Brand --</option>
+                                <option value="">-- Không chọn thương hiệu --</option>
                                 {brandCategories.map(c => (
                                     <option key={c._id} value={c._id}>{c.name}</option>
                                 ))}
@@ -350,6 +432,11 @@ function ProductCreatePage() {
                       </Col>
                   )}
                 </Row>
+                {!childCategories.length && mainCategory && <Alert variant="light" className="py-2 small">Chưa có danh mục phụ cho {parentCategories.find((item) => item._id === mainCategory)?.name}.</Alert>}
+                {subCategory && !brandCategories.length && <Alert variant="light" className="py-2 small">Chưa có thương hiệu cho {childCategories.find((item) => item._id === subCategory)?.name}.</Alert>}
+                <Button type="button" size="sm" variant="outline-dark" className="mb-3" onClick={openQuickCategory}>
+                  + Tạo nhanh {quickLevel}{quickParent ? ` trong “${categories.find((item) => item._id === quickParent)?.name}”` : ''}
+                </Button>
 
                 <Form.Group className="mb-3"><Form.Label>Mô tả chi tiết</Form.Label><Form.Control as="textarea" rows={4} value={description} onChange={e => setDescription(e.target.value)} /></Form.Group>
 
@@ -433,9 +520,11 @@ function ProductCreatePage() {
                             <thead className="bg-light">
                                 <tr>
                                     <th className="py-3">Biến thể</th>
-                                    <th style={{width: '25%'}}>SKU (Tự động)</th>
-                                    <th style={{width: '25%'}}>Giá (VND)</th>
-                                    <th style={{width: '20%'}}>Số lượng</th>
+                                    <th style={{width: '22%'}}>SKU (Tự động)</th>
+                                    <th style={{width: '18%'}}>Giá (VND)</th>
+                                    {stores.map((store) => (
+                                        <th key={store._id}>{store.name}</th>
+                                    ))}
                                 </tr>
                             </thead>
                             <tbody>
@@ -444,7 +533,21 @@ function ProductCreatePage() {
                                         <td className="fw-bold text-start ps-4">{v.color} / {v.size}</td>
                                         <td><Form.Control size="sm" type="text" value={v.sku} onChange={(e) => handleVariantChange(index, 'sku', e.target.value)} /></td>
                                         <td><Form.Control size="sm" type="number" value={v.price} onChange={(e) => handleVariantChange(index, 'price', e.target.value)} /></td>
-                                        <td><Form.Control size="sm" type="number" value={v.quantity} onChange={(e) => handleVariantChange(index, 'quantity', e.target.value)} className={v.quantity > 0 ? '' : 'border-danger'} /></td>
+                                        {stores.map((store) => {
+                                            const stockValue = v.stock?.[store._id] ?? 0;
+                                            return (
+                                                <td key={store._id}>
+                                                    <Form.Control
+                                                        size="sm"
+                                                        type="number"
+                                                        min="0"
+                                                        value={stockValue}
+                                                        onChange={(e) => handleVariantStockChange(index, store._id, e.target.value)}
+                                                        className={Number(stockValue) > 0 ? '' : 'border-danger'}
+                                                    />
+                                                </td>
+                                            );
+                                        })}
                                     </tr>
                                 ))}
                             </tbody>
@@ -476,6 +579,20 @@ function ProductCreatePage() {
           </Col>
         </Row>
       </Form>
+      <Modal show={quickCategoryOpen} onHide={closeQuickCategory} centered>
+        <Form onSubmit={addQuickCategory}>
+          <Modal.Header closeButton><Modal.Title>Tạo nhanh {quickLevel}</Modal.Title></Modal.Header>
+          <Modal.Body>
+            <p className="text-muted">Danh mục mới sẽ được dùng ngay cho sản phẩm này và lưu vào hệ thống.</p>
+            {quickError && <Alert variant="danger" className="py-2 small">{quickError}</Alert>}
+            <Form.Group><Form.Label>Tên {quickLevel}</Form.Label><Form.Control autoFocus required value={quickCategoryName} onChange={(event) => setQuickCategoryName(event.target.value)} /></Form.Group>
+          </Modal.Body>
+          <Modal.Footer>
+            <Button type="button" variant="outline-secondary" onClick={closeQuickCategory} disabled={quickSaving}>Hủy</Button>
+            <Button type="submit" disabled={quickSaving}>{quickSaving ? <><Spinner as="span" animation="border" size="sm" className="me-2" />Đang lưu...</> : 'Thêm và chọn'}</Button>
+          </Modal.Footer>
+        </Form>
+      </Modal>
     </>
   );
 }

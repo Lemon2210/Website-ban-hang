@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="vi">
   <head>
     <meta charset="utf-8" />
     <link rel="icon" href="%PUBLIC_URL%/FashonLemon.ico" />
@@ -7,8 +7,28 @@
     <meta name="theme-color" content="#000000" />
     <meta
       name="description"
-      content="Web site created using create-react-app"
+      content="LEMON FASHION - Thời trang nam nữ, phụ kiện và ưu đãi mới nhất."
     />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      (function () {
+        try {
+          var isAdmin = window.location.pathname.indexOf('/admin') === 0;
+          var saved = localStorage.getItem('lemon-color-mode');
+          var mode = !isAdmin && saved === 'dark' ? 'dark' : 'light';
+          var savedTheme = localStorage.getItem('lemon-campaign-theme');
+          var theme = !isAdmin && (savedTheme === 'noel' || savedTheme === 'tet') ? savedTheme : 'default';
+          document.documentElement.setAttribute('data-color-mode', mode);
+          document.documentElement.setAttribute('data-bs-theme', mode);
+          document.documentElement.setAttribute('data-theme', theme);
+        } catch (e) {}
+      })();
+    </script>
     <link rel="apple-touch-icon" href="%PUBLIC_URL%/logo192.png" />
     <!--
       manifest.json provides metadata used when your web app is installed on a
@@ -24,7 +44,7 @@
       work correctly both with client-side routing and a non-root public URL.
       Learn how to configure a non-root public URL by running `npm run build`.
     -->
-    <title>Fashion Lemon</title>
+    <title>LEMON FASHION</title>
   </head>
   <body>
     <noscript>You need to enable JavaScript to run this app.</noscript>

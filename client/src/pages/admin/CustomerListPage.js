@@ -1,15 +1,20 @@
-import React, { useState, useEffect } from 'react';
-import { Table, Button, Badge, Spinner, Alert, Row, Col, InputGroup, FormControl, Card, Modal } from 'react-bootstrap';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Table, Button, Badge, Spinner, Alert, Row, Col, InputGroup, FormControl, Card, Modal, Form, Pagination } from 'react-bootstrap';
 import { Search, Lock, Unlock, Eye, ClockHistory } from 'react-bootstrap-icons';
 import api from '../../api';
 import { useAuth } from '../../context/AuthContext';
 import { toast } from 'sonner';
+import { useConfirm } from '../../components/ConfirmDialog';
 
 function CustomerListPage() {
+  const confirm = useConfirm();
   const [customers, setCustomers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const [lockedFilter, setLockedFilter] = useState('');
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
   
   // State cho Modal Lịch sử
   const [showHistoryModal, setShowHistoryModal] = useState(false);
@@ -19,38 +24,40 @@ function CustomerListPage() {
 
   const { user: currentUser } = useAuth();
 
-  // 1. Tải danh sách User
-  const fetchCustomers = async () => {
+  // 1. Tải danh sách khách hàng (lọc + phân trang phía server)
+  const fetchCustomers = useCallback(async () => {
+    if (!currentUser?.token) return;
     try {
       setLoading(true);
+      setError(null);
       const config = { headers: { Authorization: `Bearer ${currentUser.token}` } };
-      const { data } = await api.get('/admin/users', config);
-      // Chỉ lấy những người là 'user' (khách hàng), loại bỏ admin
-      const onlyCustomers = data.filter(u => u.role === 'user');
-      setCustomers(onlyCustomers);
-      setLoading(false);
+      const { data } = await api.get('/admin/users', {
+        ...config,
+        params: {
+          role: 'user',
+          page,
+          limit: 10,
+          ...(searchTerm.trim() ? { search: searchTerm.trim() } : {}),
+          ...(lockedFilter ? { locked: lockedFilter } : {}),
+        },
+      });
+      setCustomers(Array.isArray(data) ? data.filter((u) => u.role === 'user') : (data.users || []).filter((u) => u.role === 'user'));
+      setTotalPages(data.totalPages || 1);
     } catch (err) {
       setError('Lỗi tải danh sách khách hàng.');
+    } finally {
       setLoading(false);
     }
-  };
+  }, [currentUser, page, searchTerm, lockedFilter]);
 
   useEffect(() => {
-    fetchCustomers();
-  }, []);
-
-  // 2. Logic Tìm kiếm Realtime
-  const filteredCustomers = customers.filter(c => {
-    const term = searchTerm.toLowerCase();
-    return (
-        c.name.toLowerCase().includes(term) || 
-        c.email.toLowerCase().includes(term)
-    );
-  });
+    const timer = setTimeout(fetchCustomers, 300);
+    return () => clearTimeout(timer);
+  }, [fetchCustomers]);
 
   // 3. Xử lý Khóa/Mở khóa
   const handleToggleLock = async (customer) => {
-    if (!window.confirm(`Bạn có chắc muốn ${customer.isLocked ? 'MỞ KHÓA' : 'KHÓA'} tài khoản này?`)) return;
+    if (!(await confirm(`Bạn có chắc muốn ${customer.isLocked ? 'mở khóa' : 'khóa'} tài khoản này?`))) return;
     
     try {
         const config = { headers: { Authorization: `Bearer ${currentUser.token}` } };
@@ -87,17 +94,32 @@ function CustomerListPage() {
         </Col>
       </Row>
 
-      {/* Thanh Tìm kiếm */}
+      {/* Thanh Tìm kiếm & Lọc */}
       <Card className="p-3 mb-4 shadow-sm border-0">
-        <InputGroup>
-            <InputGroup.Text className="bg-white border-end-0"><Search /></InputGroup.Text>
-            <FormControl 
-                placeholder="Tìm kiếm theo tên hoặc email..." 
-                className="border-start-0 ps-0"
-                value={searchTerm}
-                onChange={e => setSearchTerm(e.target.value)}
-            />
-        </InputGroup>
+        <Row className="g-2">
+          <Col md={7}>
+            <InputGroup>
+                <InputGroup.Text className="bg-white border-end-0"><Search /></InputGroup.Text>
+                <FormControl
+                    placeholder="Tìm kiếm theo tên hoặc email..."
+                    className="border-start-0 ps-0"
+                    value={searchTerm}
+                    onChange={e => { setSearchTerm(e.target.value); setPage(1); }}
+                />
+            </InputGroup>
+          </Col>
+          <Col md={5}>
+            <Form.Select
+                value={lockedFilter}
+                aria-label="Lọc theo trạng thái khách hàng"
+                onChange={e => { setLockedFilter(e.target.value); setPage(1); }}
+            >
+                <option value="">Tất cả trạng thái</option>
+                <option value="false">Đang hoạt động</option>
+                <option value="true">Đã khóa</option>
+            </Form.Select>
+          </Col>
+        </Row>
       </Card>
 
       {/* Bảng Danh sách */}
@@ -114,7 +136,7 @@ function CustomerListPage() {
                     </tr>
                 </thead>
                 <tbody>
-                    {filteredCustomers.map(c => (
+                    {customers.map(c => (
                         <tr key={c._id}>
                             <td className="ps-4 fw-bold">{c.name}</td>
                             <td>{c.email}</td>
@@ -147,13 +169,23 @@ function CustomerListPage() {
                             </td>
                         </tr>
                     ))}
-                    {filteredCustomers.length === 0 && !loading && (
+                    {customers.length === 0 && !loading && (
                         <tr><td colSpan="5" className="text-center py-4 text-muted">Không tìm thấy khách hàng nào.</td></tr>
                     )}
                 </tbody>
             </Table>
         </Card.Body>
       </Card>
+
+      {totalPages > 1 && (
+        <Pagination className="justify-content-center mt-4">
+          {Array.from({ length: totalPages }, (_, index) => index + 1).map((p) => (
+            <Pagination.Item key={p} active={p === page} onClick={() => setPage(p)}>
+              {p}
+            </Pagination.Item>
+          ))}
+        </Pagination>
+      )}
 
       {/* MODAL LỊCH SỬ MUA HÀNG */}
       <Modal show={showHistoryModal} onHide={() => setShowHistoryModal(false)} size="lg" centered>

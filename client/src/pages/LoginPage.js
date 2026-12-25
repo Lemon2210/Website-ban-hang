@@ -2,21 +2,22 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Container, Row, Col, Card, Form, Button, Tabs, Tab, Alert, InputGroup } from 'react-bootstrap';
 import { Eye, EyeSlash } from 'react-bootstrap-icons';
 import { useAuth } from '../context/AuthContext';
-import { useNavigate } from 'react-router-dom';
-import api from '../api';
+import { useNavigate, useSearchParams, Link } from 'react-router-dom';
+import { toast } from 'sonner';
 import ReCAPTCHA from "react-google-recaptcha"; // <-- IMPORT RECAPTCHA
 
 export function LoginPage() {
-  const [key, setKey] = useState('login'); 
+  const [searchParams] = useSearchParams();
+  const [key, setKey] = useState(searchParams.get('tab') === 'register' ? 'register' : 'login'); 
   
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [devVerifyUrl, setDevVerifyUrl] = useState('');
   
-  const [error, setError] = useState(null); 
-  const [emailError, setEmailError] = useState(null); 
+  const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
   
   // --- STATE CHO CAPTCHA ---
@@ -25,33 +26,52 @@ export function LoginPage() {
   const captchaRefRegister = useRef(null);
   // ------------------------
 
-  const { login, register } = useAuth();
+  const { login, loginWithGoogle, register } = useAuth();
   const navigate = useNavigate();
+  const googleBtnRef = useRef(null);
+  const GOOGLE_CLIENT_ID = process.env.REACT_APP_GOOGLE_CLIENT_ID || '';
+
+  useEffect(() => {
+    if (!GOOGLE_CLIENT_ID) return undefined;
+    const scriptId = 'google-identity-script';
+    const initGoogle = () => {
+      if (!window.google?.accounts?.id || !googleBtnRef.current) return;
+      window.google.accounts.id.initialize({
+        client_id: GOOGLE_CLIENT_ID,
+        callback: async (response) => {
+          setLoading(true);
+          const result = await loginWithGoogle(response.credential);
+          setLoading(false);
+          if (result.success) navigate('/');
+          else setError(result.message);
+        },
+      });
+      window.google.accounts.id.renderButton(googleBtnRef.current, {
+        theme: 'outline',
+        size: 'large',
+        width: 300,
+        text: 'signin_with',
+        locale: 'vi',
+      });
+    };
+    if (document.getElementById(scriptId)) {
+      if (window.google?.accounts?.id) initGoogle();
+      else document.getElementById(scriptId).addEventListener('load', initGoogle, { once: true });
+    } else {
+      const script = document.createElement('script');
+      script.id = scriptId;
+      script.src = 'https://accounts.google.com/gsi/client';
+      script.async = true;
+      script.defer = true;
+      script.onload = initGoogle;
+      document.body.appendChild(script);
+    }
+    return undefined;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // --- Thay SITE KEY Của BẠN vào đây ---
   const SITE_KEY = "6LdU-hksAAAAALlHLeFR41LkcNCYo1FmqnVeyuFp"; 
-
-  useEffect(() => {
-    if (key === 'register' && email.length > 3) {
-      setEmailError(null); 
-      const debouncer = setTimeout(async () => {
-        try {
-          const { data } = await api.post('/auth/check-email', { email });
-          if (data.exists) {
-            setEmailError('Email đã tồn tại');
-          } else {
-            setEmailError(null);
-          }
-        } catch (err) {
-          setEmailError(null);
-        }
-      }, 500); 
-      return () => clearTimeout(debouncer);
-    } else {
-      setEmailError(null);
-    }
-  }, [email, key]); 
-
 
   const togglePasswordVisibility = () => setShowPassword(!showPassword);
 
@@ -94,10 +114,6 @@ export function LoginPage() {
       setError('Mật khẩu xác nhận không khớp!');
       return; 
     }
-    if (emailError) {
-      setError('Email đã tồn tại.');
-      return;
-    }
     if (!captchaToken) {
         setError('Vui lòng xác thực: Bạn không phải là người máy!');
         return;
@@ -118,7 +134,8 @@ export function LoginPage() {
       if (captchaRefRegister.current) captchaRefRegister.current.reset();
       setCaptchaToken(null);
     } else {
-      alert('Đăng ký thành công! Vui lòng đăng nhập.');
+      toast.success('Đăng ký thành công! Vui lòng kiểm tra email để xác thực tài khoản.');
+      if (result.user?.devVerifyUrl) setDevVerifyUrl(result.user.devVerifyUrl);
       setName('');
       setPassword('');
       setConfirmPassword('');
@@ -137,7 +154,6 @@ export function LoginPage() {
             onSelect={(k) => { 
                 setKey(k); 
                 setError(null); 
-                setEmailError(null); 
                 setCaptchaToken(null); // Reset captcha khi chuyển tab
             }}
             className="mb-3"
@@ -148,6 +164,11 @@ export function LoginPage() {
               <Card>
                 <Card.Body>
                   {error && key === 'login' && <Alert variant="danger">{error}</Alert>}
+                  {devVerifyUrl && (
+                    <Alert variant="warning" className="small">
+                      Môi trường phát triển: <a href={devVerifyUrl}>xác thực email ngay</a>
+                    </Alert>
+                  )}
                   <Form onSubmit={handleLogin}>
                     <Form.Group className="mb-3" controlId="email-login">
                       <Form.Label>Email</Form.Label>
@@ -169,11 +190,14 @@ export function LoginPage() {
                           onChange={(e) => setPassword(e.target.value)}
                           required
                         />
-                        <Button variant="outline-secondary" onClick={togglePasswordVisibility}>
+                        <Button variant="outline-secondary" type="button" onClick={togglePasswordVisibility}>
                           {showPassword ? <EyeSlash /> : <Eye />}
                         </Button>
                       </InputGroup>
                     </Form.Group>
+                    <div className="text-end mb-3">
+                      <Link to="/forgot-password" className="small">Quên mật khẩu?</Link>
+                    </div>
 
                     {/* --- CAPTCHA LOGIN --- */}
                     <div className="mb-3 d-flex justify-content-center">
@@ -187,6 +211,12 @@ export function LoginPage() {
                     <Button variant="dark" type="submit" className="w-100" disabled={loading}>
                       {loading && key === 'login' ? 'Đang xử lý...' : 'Đăng nhập'}
                     </Button>
+                    {GOOGLE_CLIENT_ID && (
+                      <>
+                        <div className="text-center text-muted small my-3">hoặc</div>
+                        <div ref={googleBtnRef} className="d-flex justify-content-center" />
+                      </>
+                    )}
                   </Form>
                 </Card.Body>
               </Card>
@@ -205,21 +235,20 @@ export function LoginPage() {
                     </Form.Group>
                     <Form.Group className="mb-3" controlId="email-register">
                       <Form.Label>Email</Form.Label>
-                      <Form.Control type="email" placeholder="email@example.com" value={email} onChange={(e) => setEmail(e.target.value)} required isInvalid={!!emailError} />
-                      <Form.Control.Feedback type="invalid">{emailError}</Form.Control.Feedback>
+                      <Form.Control type="email" placeholder="email@example.com" value={email} onChange={(e) => setEmail(e.target.value)} required />
                     </Form.Group>
                     <Form.Group className="mb-3" controlId="password-register">
                       <Form.Label>Mật khẩu</Form.Label>
                       <InputGroup>
                         <Form.Control type={showPassword ? 'text' : 'password'} placeholder="Mật khẩu của bạn" value={password} onChange={(e) => setPassword(e.target.value)} required />
-                        <Button variant="outline-secondary" onClick={togglePasswordVisibility}>{showPassword ? <EyeSlash /> : <Eye />}</Button>
+                        <Button variant="outline-secondary" type="button" onClick={togglePasswordVisibility}>{showPassword ? <EyeSlash /> : <Eye />}</Button>
                       </InputGroup>
                     </Form.Group>
                     <Form.Group className="mb-3" controlId="confirm-password-register">
                       <Form.Label>Xác nhận mật khẩu</Form.Label>
                       <InputGroup>
                         <Form.Control type={showPassword ? 'text' : 'password'} placeholder="Xác nhận lại mật khẩu" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} required />
-                        <Button variant="outline-secondary" onClick={togglePasswordVisibility}>{showPassword ? <EyeSlash /> : <Eye />}</Button>
+                        <Button variant="outline-secondary" type="button" onClick={togglePasswordVisibility}>{showPassword ? <EyeSlash /> : <Eye />}</Button>
                       </InputGroup>
                     </Form.Group>
                     
@@ -232,7 +261,7 @@ export function LoginPage() {
                         />
                     </div>
 
-                    <Button variant="dark" type="submit" className="w-100" disabled={loading || !!emailError}>
+                    <Button variant="dark" type="submit" className="w-100" disabled={loading}>
                       {loading && key === 'register' ? 'Đang xử lý...' : 'Đăng ký'}
                     </Button>
                   </Form>

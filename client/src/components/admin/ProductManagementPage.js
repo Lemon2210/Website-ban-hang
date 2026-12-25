@@ -1,4 +1,6 @@
 import React, { useState } from "react";
+import { toast } from 'sonner';
+import { useConfirm } from '../ConfirmDialog';
 // Import các component UI
 import { Card } from "../../components/ui/card"; // Điều chỉnh đường dẫn tương đối nếu cần
 import { Button } from "../../components/ui/button";
@@ -7,6 +9,7 @@ import { Badge } from "../../components/ui/badge";
 import { Search, Plus, Edit, Trash2 } from "lucide-react"; // Import từ icon library
 
 export function ProductManagementPage() {
+  const confirm = useConfirm();
   // --- (Dữ liệu tĩnh từ Figma, chúng ta sẽ thay bằng API sau) ---
   const [products, setProducts] = useState([
     {
@@ -63,11 +66,10 @@ export function ProductManagementPage() {
   // --- Hết dữ liệu tĩnh ---
 
   // Hàm xử lý xóa sản phẩm (chỉ là giả lập)
-  const handleDeleteProduct = (id) => {
-    if (window.confirm("Bạn có chắc chắn muốn xóa sản phẩm này không?")) {
-      setProducts(products.filter(product => product.id !== id));
-      alert("Sản phẩm đã được xóa (chỉ là giả lập)");
-    }
+  const handleDeleteProduct = async (id) => {
+    if (!(await confirm('Bạn có chắc chắn muốn xóa sản phẩm này không?'))) return;
+    setProducts(items => items.filter(product => product.id !== id));
+    toast.success('Sản phẩm đã được xóa (chỉ là giả lập)');
   };
 
   return (
